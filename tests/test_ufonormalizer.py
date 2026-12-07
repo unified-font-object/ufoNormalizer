@@ -1498,6 +1498,43 @@ class UFONormalizerTest(unittest.TestCase):
                 main(["-o", outdir, indir])
                 self.assertTrue(os.path.exists(os.path.join(outdir, "metainfo.plist")))
 
+    def test_main_indent_spaces(self):
+        for version in (2, 3):
+            with self.subTest(version=version), TemporaryDirectory(suffix=".ufo") as tmp:
+                subpathWritePlist({"formatVersion": version}, tmp, "metainfo.plist")
+                os.mkdir(os.path.join(tmp, "glyphs"))
+                subpathWritePlist({"a": "a.glif"}, tmp, "glyphs", "contents.plist")
+                if version == 3:
+                    subpathWritePlist([["public.default", "glyphs"]], tmp, "layercontents.plist")
+                note = "first line\n\tsecond line"
+                glyph = '<glyph name="a" format="1"><note>%s</note></glyph>' % note
+                subpathWriteFile(glyph, tmp, "glyphs", "a.glif")
+
+                for options, indent in ((["--indent-spaces", "2"], "  "),
+                                        (["--indent-spaces", "0"], ""), ([], "\t")):
+                    main(["--all", tmp] + options)
+                    meta = subpathReadFile(tmp, "metainfo.plist")
+                    self.assertIn("\n" + indent * 2 + "<key>formatVersion</key>", meta)
+                    contents = subpathReadFile(tmp, "glyphs", "contents.plist")
+                    self.assertIn("\n" + indent * 2 + "<key>a</key>", contents)
+                    glif = subpathReadFile(tmp, "glyphs", "a.glif")
+                    self.assertIn("\n" + indent + "<note>" + note + "</note>", glif)
+
+    def test_main_indent_empty_glyph_directory(self):
+        with TemporaryDirectory(suffix=".ufo") as tmp:
+            subpathWritePlist({"formatVersion": 2}, tmp, "metainfo.plist")
+            os.mkdir(os.path.join(tmp, "glyphs"))
+            subpathWritePlist({}, tmp, "glyphs", "contents.plist")
+            main(["--indent-spaces", "2", tmp])
+            contents = subpathReadFile(tmp, "glyphs", "contents.plist")
+            self.assertIn("\n  <dict>", contents)
+            self.assertEqual(subpathReadPlist(tmp, "glyphs", "contents.plist"), {})
+
+    def test_main_invalid_indent_spaces(self):
+        with TemporaryDirectory(suffix=".ufo") as tmp, redirect_stderr(StringIO()):
+            with self.assertRaisesRegex(SystemExit, '2'):
+                main(["--indent-spaces", "-1", tmp])
+
     def test_main_float_precision_argument(self):
         metainfo = METAINFO_PLIST % 3
         libdata = """<?xml version="1.0" encoding="UTF-8"?>
