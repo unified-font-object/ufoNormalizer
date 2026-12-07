@@ -72,6 +72,8 @@ def main(args=None):
                              "The value -1 means no "
                              "rounding (i.e. use built-in "
                              "repr().")
+    parser.add_argument("--indent-spaces", type=int, metavar="N",
+                        help="Use N spaces per indentation level (default: one tab).")
     parser.add_argument("-m", "--no-mod-times",
                         help="Do not write normalization time stamps.",
                         action="store_true")
@@ -102,6 +104,9 @@ def main(args=None):
     else:
         parser.error("float precision must be >= 0 or -1 (no round).")
 
+    if args.indent_spaces is not None and args.indent_spaces < 0:
+        parser.error("--indent-spaces must be non-negative.")
+
     writeModTimes = not args.no_mod_times
 
     message = 'Normalizing "%s".'
@@ -110,7 +115,8 @@ def main(args=None):
     log.info(message, os.path.basename(inputPath))
     start = time.time()
     normalizeUFO(inputPath, outputPath=outputPath, onlyModified=onlyModified,
-                 floatPrecision=floatPrecision, writeModTimes=writeModTimes)
+                 floatPrecision=floatPrecision, writeModTimes=writeModTimes,
+                 indentSpaces=args.indent_spaces)
     runtime = time.time() - start
     log.info("Normalization complete (%.4f seconds).", runtime)
 
@@ -182,8 +188,12 @@ FLOAT_FORMAT = "%%.%df" % DEFAULT_FLOAT_PRECISION
 
 
 def normalizeUFO(ufoPath, outputPath=None, onlyModified=True,
-                 floatPrecision=DEFAULT_FLOAT_PRECISION, writeModTimes=True):
+                 floatPrecision=DEFAULT_FLOAT_PRECISION, writeModTimes=True,
+                 indentSpaces=None):
     global FLOAT_FORMAT
+    if indentSpaces is not None and indentSpaces < 0:
+        raise ValueError("indentSpaces must be non-negative")
+    indent = None if indentSpaces is None else " " * indentSpaces
     if floatPrecision is None:
         # use repr() and don't round floats
         FLOAT_FORMAT = None
@@ -228,7 +238,7 @@ def normalizeUFO(ufoPath, outputPath=None, onlyModified=True,
     # normalize layers
     if formatVersion < 3:
         if subpathExists(ufoPath, "glyphs"):
-            normalizeUFO1And2GlyphsDirectory(ufoPath, modTimes)
+            normalizeUFO1And2GlyphsDirectory(ufoPath, modTimes, indent=indent)
     else:
         availableImages = readImagesDirectory(ufoPath)
         referencedImages = set()
@@ -238,26 +248,26 @@ def normalizeUFO(ufoPath, outputPath=None, onlyModified=True,
             for _layerName, layerDirectory in layerContents:
                 layerReferencedImages = normalizeGlyphsDirectory(
                     ufoPath, layerDirectory,
-                    onlyModified=onlyModified, writeModTimes=writeModTimes)
+                    onlyModified=onlyModified, writeModTimes=writeModTimes, indent=indent)
                 referencedImages |= layerReferencedImages
         imagesToPurge = availableImages - referencedImages
         purgeImagesDirectory(ufoPath, imagesToPurge)
     # normalize top level files
-    normalizeMetaInfoPlist(ufoPath, modTimes)
+    normalizeMetaInfoPlist(ufoPath, modTimes, indent=indent)
     if subpathExists(ufoPath, "fontinfo.plist"):
-        normalizeFontInfoPlist(ufoPath, modTimes)
+        normalizeFontInfoPlist(ufoPath, modTimes, indent=indent)
     if subpathExists(ufoPath, "groups.plist"):
-        normalizeGroupsPlist(ufoPath, modTimes)
+        normalizeGroupsPlist(ufoPath, modTimes, indent=indent)
     if subpathExists(ufoPath, "kerning.plist"):
-        normalizeKerningPlist(ufoPath, modTimes)
+        normalizeKerningPlist(ufoPath, modTimes, indent=indent)
     if subpathExists(ufoPath, "layercontents.plist"):
-        normalizeLayerContentsPlist(ufoPath, modTimes)
+        normalizeLayerContentsPlist(ufoPath, modTimes, indent=indent)
     # update the mod time storage, write, normalize
     if writeModTimes:
         storeModTimes(fontLib, modTimes)
         subpathWritePlist(fontLib, ufoPath, "lib.plist")
     if subpathExists(ufoPath, "lib.plist"):
-        normalizeLibPlist(ufoPath)
+        normalizeLibPlist(ufoPath, indent=indent)
 
 
 # ------
@@ -315,18 +325,18 @@ def normalizeGlyphsDirectoryNames(ufoPath):
 # Glyphs
 # ------
 
-def normalizeUFO1And2GlyphsDirectory(ufoPath, modTimes):
-    glyphMapping = normalizeGlyphNames(ufoPath, "glyphs")
+def normalizeUFO1And2GlyphsDirectory(ufoPath, modTimes, indent=None):
+    glyphMapping = normalizeGlyphNames(ufoPath, "glyphs", indent=indent)
     for fileName in sorted(glyphMapping.values()):
         location = subpathJoin("glyphs", fileName)
         if subpathNeedsRefresh(modTimes, ufoPath, location):
             log.debug('Normalizing "%s".', os.path.join("glyphs", fileName))
-            normalizeGLIF(ufoPath, "glyphs", fileName)
+            normalizeGLIF(ufoPath, "glyphs", fileName, indent=indent)
             modTimes[location] = subpathGetModTime(ufoPath, "glyphs", fileName)
 
 
 def normalizeGlyphsDirectory(ufoPath, layerDirectory,
-                             onlyModified=True, writeModTimes=True):
+                             onlyModified=True, writeModTimes=True, indent=None):
     if subpathExists(ufoPath, layerDirectory, "layerinfo.plist"):
         layerInfo = subpathReadPlist(ufoPath, layerDirectory, "layerinfo.plist")
     else:
@@ -344,10 +354,10 @@ def normalizeGlyphsDirectory(ufoPath, layerDirectory,
         modTimes = readModTimes(layerLib)
     else:
         modTimes = {}
-    glyphMapping = normalizeGlyphNames(ufoPath, layerDirectory)
+    glyphMapping = normalizeGlyphNames(ufoPath, layerDirectory, indent=indent)
     for fileName in glyphMapping.values():
         if subpathNeedsRefresh(modTimes, ufoPath, layerDirectory, fileName):
-            imageFileName = normalizeGLIF(ufoPath, layerDirectory, fileName)
+            imageFileName = normalizeGLIF(ufoPath, layerDirectory, fileName, indent=indent)
             if imageFileName is not None:
                 imageReferences[fileName] = imageFileName
             elif fileName in imageReferences:
@@ -360,15 +370,15 @@ def normalizeGlyphsDirectory(ufoPath, layerDirectory,
     if layerLib:
         layerInfo["lib"] = layerLib
     subpathWritePlist(layerInfo, ufoPath, layerDirectory, "layerinfo.plist")
-    normalizeLayerInfoPlist(ufoPath, layerDirectory)
+    normalizeLayerInfoPlist(ufoPath, layerDirectory, indent=indent)
     referencedImages = set(imageReferences.values())
     return referencedImages
 
 
-def normalizeLayerInfoPlist(ufoPath, layerDirectory):
+def normalizeLayerInfoPlist(ufoPath, layerDirectory, indent=None):
     if subpathExists(ufoPath, layerDirectory, "layerinfo.plist"):
         _normalizePlistFile({}, ufoPath, *[layerDirectory, "layerinfo.plist"],
-                            preprocessor=_normalizeLayerInfoColor)
+                            preprocessor=_normalizeLayerInfoColor, indent=indent)
 
 
 def _normalizeLayerInfoColor(obj):
@@ -382,7 +392,7 @@ def _normalizeLayerInfoColor(obj):
             obj["color"] = color
 
 
-def normalizeGlyphNames(ufoPath, layerDirectory):
+def normalizeGlyphNames(ufoPath, layerDirectory, indent=None):
     """
     Normalize GLIF file names following
     UFO 3 user name to file name convention.
@@ -418,7 +428,7 @@ def normalizeGlyphNames(ufoPath, layerDirectory):
     # update contents.plist
     subpathWritePlist(newGlyphMapping, ufoPath, layerDirectory, "contents.plist")
     # normalize contents.plist
-    _normalizePlistFile({}, ufoPath, layerDirectory, "contents.plist", removeEmpty=False)
+    _normalizePlistFile({}, ufoPath, layerDirectory, "contents.plist", removeEmpty=False, indent=indent)
     return newGlyphMapping
 
 
@@ -450,13 +460,13 @@ def _test_normalizeGlyphNames(oldGlyphMapping, expectedGlyphMapping):
 # normalization (such as filtering default values)
 # needs to occur.
 
-def _normalizePlistFile(modTimes, ufoPath, *subpath, **kwargs):
+def _normalizePlistFile(modTimes, ufoPath, *subpath, indent=None, **kwargs):
     if subpathNeedsRefresh(modTimes, ufoPath, *subpath):
         preprocessor = kwargs.get("preprocessor")
         data = subpathReadPlist(ufoPath, *subpath)
-        if data:
+        if data or (indent is not None and not kwargs.get("removeEmpty", True)):
             log.debug('Normalizing "%s".', os.path.join(*subpath))
-            text = normalizePropertyList(data, preprocessor=preprocessor)
+            text = normalizePropertyList(data, preprocessor=preprocessor, indent=indent)
             subpathWriteFile(text, ufoPath, *subpath)
             modTimes[subpath[-1]] = subpathGetModTime(ufoPath, *subpath)
         elif kwargs.get("removeEmpty", True):
@@ -468,14 +478,14 @@ def _normalizePlistFile(modTimes, ufoPath, *subpath, **kwargs):
 
 
 # metainfo.plist
-def normalizeMetaInfoPlist(ufoPath, modTimes):
-    _normalizePlistFile(modTimes, ufoPath, "metainfo.plist", removeEmpty=False)
+def normalizeMetaInfoPlist(ufoPath, modTimes, indent=None):
+    _normalizePlistFile(modTimes, ufoPath, "metainfo.plist", removeEmpty=False, indent=indent)
 
 
 # fontinfo.plist
-def normalizeFontInfoPlist(ufoPath, modTimes):
+def normalizeFontInfoPlist(ufoPath, modTimes, indent=None):
     _normalizePlistFile(modTimes, ufoPath, "fontinfo.plist",
-                        preprocessor=_normalizeFontInfoGuidelines)
+                        preprocessor=_normalizeFontInfoGuidelines, indent=indent)
 
 
 def _normalizeFontInfoGuidelines(obj):
@@ -557,26 +567,26 @@ def _normalizeDictGuideline(guideline):
 
 # groups.plist
 
-def normalizeGroupsPlist(ufoPath, modTimes):
-    _normalizePlistFile(modTimes, ufoPath, "groups.plist")
+def normalizeGroupsPlist(ufoPath, modTimes, indent=None):
+    _normalizePlistFile(modTimes, ufoPath, "groups.plist", indent=indent)
 
 
 # kerning.plist
 
-def normalizeKerningPlist(ufoPath, modTimes):
-    _normalizePlistFile(modTimes, ufoPath, "kerning.plist")
+def normalizeKerningPlist(ufoPath, modTimes, indent=None):
+    _normalizePlistFile(modTimes, ufoPath, "kerning.plist", indent=indent)
 
 
 # layercontents.plist
 
-def normalizeLayerContentsPlist(ufoPath, modTimes):
-    _normalizePlistFile(modTimes, ufoPath, "layercontents.plist", removeEmpty=False)
+def normalizeLayerContentsPlist(ufoPath, modTimes, indent=None):
+    _normalizePlistFile(modTimes, ufoPath, "layercontents.plist", removeEmpty=False, indent=indent)
 
 
 # lib.plist
 
-def normalizeLibPlist(ufoPath):
-    _normalizePlistFile({}, ufoPath, "lib.plist")
+def normalizeLibPlist(ufoPath, indent=None):
+    _normalizePlistFile({}, ufoPath, "lib.plist", indent=indent)
 
 
 # -----------------
@@ -585,10 +595,10 @@ def normalizeLibPlist(ufoPath):
 
 # Property List
 
-def normalizePropertyList(data, preprocessor=None):
+def normalizePropertyList(data, preprocessor=None, indent=None):
     if preprocessor is not None:
         preprocessor(data)
-    writer = XMLWriter(isPropertyList=True)
+    writer = XMLWriter(isPropertyList=True, indent=indent)
     writer.beginElement("plist", attrs=dict(version="1.0"))
     writer.propertyListObject(data)
     writer.endElement("plist")
@@ -598,7 +608,7 @@ def normalizePropertyList(data, preprocessor=None):
 
 # GLIF
 
-def normalizeGLIFString(text, glifPath=None, imageFileRef=None):
+def normalizeGLIFString(text, glifPath=None, imageFileRef=None, indent=None):
     tree = ET.fromstring(text)
     glifVersion = tree.attrib.get("format")
     if glifVersion is None:
@@ -609,7 +619,7 @@ def normalizeGLIFString(text, glifPath=None, imageFileRef=None):
     glifVersion = int(glifVersion)
     name = tree.attrib.get("name")
     # start the writer
-    writer = XMLWriter()
+    writer = XMLWriter(indent=indent)
     # grab the top-level elements
     advance = None
     unicodes = []
@@ -670,7 +680,7 @@ def normalizeGLIFString(text, glifPath=None, imageFileRef=None):
     return writer.getText()
 
 
-def normalizeGLIF(ufoPath, *subpath):
+def normalizeGLIF(ufoPath, *subpath, indent=None):
     """
     - Normalize the mark color if specified.
 
@@ -688,7 +698,7 @@ def normalizeGLIF(ufoPath, *subpath):
     glifPath = subpathJoin(ufoPath, *subpath)
     text = subpathReadFile(ufoPath, *subpath)
     imageFileRef = []
-    normalizedText = normalizeGLIFString(text, glifPath, imageFileRef)
+    normalizedText = normalizeGLIFString(text, glifPath, imageFileRef, indent=indent)
     subpathWriteFile(normalizedText, ufoPath, *subpath)
     # return the image reference
     imageFileName = imageFileRef[0] if imageFileRef else None
@@ -1232,7 +1242,8 @@ xmlAttributeOrder = d
 
 class XMLWriter(object):
 
-    def __init__(self, isPropertyList=False, declaration=xmlDeclaration):
+    def __init__(self, isPropertyList=False, declaration=xmlDeclaration, indent=None):
+        self._indent = xmlIndent if indent is None else indent
         self._lines = []
         if declaration:
             self._lines.append(declaration)
@@ -1251,7 +1262,7 @@ class XMLWriter(object):
 
     def raw(self, line):
         if self._indentLevel:
-            i = xmlIndent * self._indentLevel
+            i = self._indent * self._indentLevel
             line = i + line
         self._lines.append(line)
 

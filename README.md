@@ -43,6 +43,15 @@ Use on the command line:
 ufonormalizer <path>/font.ufo
 ```
 
+By default, XML output uses one tab per indentation level. To switch an
+existing UFO to four spaces, normalize all files once:
+
+```sh
+ufonormalizer --all --indent-spaces 4 <path>/font.ufo
+```
+
+Pass `--indent-spaces 4` on subsequent runs to use the same style for modified files.
+
 To view all arguments, run:
 
 ```
